@@ -181,10 +181,42 @@ class ChartContract(unittest.TestCase):
         self.assertEqual(len(objects), 3)
         for obj in objects:
             self.assertEqual(obj["metadata"]["namespace"], "security-test")
-            self.assertEqual(obj["spec"]["scope"], [{"namespace": "payments"}])
+            self.assertEqual(
+                obj["spec"]["scope"],
+                [{"namespace": "payments", "label": {}, "clusterLabel": {}, "namespaceLabel": {}}],
+            )
             self.assertEqual(obj["metadata"]["annotations"]["argocd.argoproj.io/sync-wave"], "51")
         policy = next(obj for obj in objects if obj["metadata"]["name"] == "stop-suspicious-exec")
         self.assertTrue(policy["spec"]["disabled"])
+
+    def test_enabled_policies_omit_false_disabled_and_preserve_selectors(self):
+        scope = {
+            "namespace": "payments",
+            "label": {"key": "app", "value": "checkout"},
+            "clusterLabel": {"key": "environment", "value": "test"},
+            "namespaceLabel": {"key": "tenant", "value": "team-a"},
+        }
+        objects = render(
+            {
+                "central": {"enabled": False},
+                "policies": {"enabled": True, "defaults": {"scope": [scope]}},
+            }
+        )
+        for obj in objects:
+            self.assertNotIn("disabled", obj["spec"])
+            self.assertEqual(obj["spec"]["scope"], [scope])
+
+    def test_cluster_and_namespace_label_scopes_are_restricted(self):
+        for selector in ["clusterLabel", "namespaceLabel"]:
+            scope = {selector: {"key": "tenant", "value": "team-a"}}
+            objects = render(
+                {
+                    "central": {"enabled": False},
+                    "policies": {"enabled": True, "defaults": {"scope": [scope]}},
+                }
+            )
+            for obj in objects:
+                self.assertEqual(obj["spec"]["scope"][0][selector], scope[selector])
 
     def test_custom_policy_is_supported(self):
         values = {
@@ -345,11 +377,17 @@ class ChartContract(unittest.TestCase):
             if key not in baseline:
                 continue
             spec = copy.deepcopy(obj["spec"])
+            expected = copy.deepcopy(baseline[key])
             if obj["kind"] == "Central":
                 self.assertEqual(spec.pop("configAsCode"), {"configAsCodeComponent": "Enabled"})
             elif obj["kind"] == "SecurityPolicy":
-                self.assertFalse(spec.pop("disabled"))
-            self.assertEqual(spec, baseline[key], key)
+                self.assertFalse(spec.pop("disabled", False))
+                for policy in [spec, expected]:
+                    for scope in policy.get("scope", []):
+                        for selector in ["label", "clusterLabel", "namespaceLabel"]:
+                            if not scope.get(selector):
+                                scope.pop(selector, None)
+            self.assertEqual(spec, expected, key)
         self.assertEqual(len(baseline), 6)
 
 

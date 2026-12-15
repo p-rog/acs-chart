@@ -12,12 +12,25 @@
 {{- if not $.Values.policies.defaults.allowClusterWide }}
 {{- range $scope := $spec.scope }}
 {{- $label := $scope.label | default dict }}
-{{- if not (or $scope.namespace $scope.cluster $label.key) }}
+{{- $clusterLabel := $scope.clusterLabel | default dict }}
+{{- $namespaceLabel := $scope.namespaceLabel | default dict }}
+{{- if not (or $scope.namespace $scope.cluster $label.key $clusterLabel.key $namespaceLabel.key) }}
 {{- fail (printf "Policy %s contains an unrestricted scope. Set a selector or policies.defaults.allowClusterWide=true" $name) }}
 {{- end }}
 {{- end }}
 {{- end }}
 {{- $_ := required (printf "Policy %s needs spec.policyName" $name) $spec.policyName }}
+{{- /* Match the config controller's zero-value serialization without changing scope. */}}
+{{- if and (hasKey $spec "disabled") (not $spec.disabled) }}
+{{- $_ := unset $spec "disabled" }}
+{{- end }}
+{{- range $scope := $spec.scope }}
+{{- range $selector := list "label" "clusterLabel" "namespaceLabel" }}
+{{- if not (get $scope $selector) }}
+{{- $_ := set $scope $selector dict }}
+{{- end }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: config.stackrox.io/v1alpha1
 kind: SecurityPolicy
